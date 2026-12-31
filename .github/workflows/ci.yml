@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install fastapi httpx pytest
+      - run: python -m pytest -q
+
+  docker:
+    needs: tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the image
+        run: docker build -t support-api .
+      - name: Start the container
+        run: docker run -d --name api -p 8000:8000 support-api
+      - name: Wait until it is ready
+        run: curl --fail --silent --retry 30 --retry-delay 2 --retry-all-errors http://localhost:8000/health
+      - name: Classify a real message
+        run: |
+          curl --fail --silent -X POST http://localhost:8000/predict \
+            -H "Content-Type: application/json" \
+            -d '{"text": "My parcel was due Monday and still has not arrived."}' | tee answer.json
+          jq -e '.category == "delivery"' answer.json
+      - name: Show container logs
+        if: always()
+        run: docker logs api
